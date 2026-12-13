@@ -34,15 +34,34 @@ export class Logger {
     return `[${ts}] [${level.toUpperCase()}] ${message}`;
   }
 
+  /** Rotate past this size to `<file>.1` (one generation kept). */
+  static maxBytes = 10 * 1024 * 1024;
+  private writes = 0;
+
+  private rotate(): void {
+    if (!this.logFile) return;
+    try {
+      if (fs.statSync(this.logFile).size < Logger.maxBytes) return;
+      fs.renameSync(this.logFile, this.logFile + ".1");
+    } catch {}
+  }
+
   private write(level: LogLevel, message: string): void {
     if (!this.shouldLog(level)) return;
     const line = this.format(level, message);
-    if (level === "error") {
-      console.error(line);
-    } else {
-      console.log(line);
+    // With a log file and no terminal (pm2, a service), the file is the log:
+    // echoing to stdout made pm2 keep a second, never-rotated copy of every
+    // line (3.2 GB beside 2.3 GB of daemon.log on one host).
+    if (!this.logFile || process.stdout.isTTY) {
+      if (level === "error") {
+        console.error(line);
+      } else {
+        console.log(line);
+      }
     }
     if (this.logFile) {
+      // There was no rotation at all: a log loop grew one file to 152 MB.
+      if (this.writes++ % 100 === 0) this.rotate();
       fs.appendFileSync(this.logFile, line + "\n", "utf-8");
     }
   }

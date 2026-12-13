@@ -24,7 +24,7 @@ const IGNORED_WOLF_PATHS: RegExp[] = [
   /(^|\/)(cache|activity|archive|usage)(\/|$)/,
   /\.pending(\/|$)/,
   /\.tmp$/,
-  /^daemon\.(log|pid)$/,
+  /^daemon\.(log|log\.1|pid)$/,
 ];
 
 /** True for a path under .wolf/ the dashboard never consumes (#91). */

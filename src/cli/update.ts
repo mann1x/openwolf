@@ -608,6 +608,7 @@ hooks/
 backups/
 cache/
 daemon.log
+daemon.log.1
 daemon.pid
 dashboard-token
 token-ledger.json
@@ -635,7 +636,7 @@ export function ensureWolfGitignore(wolfDir: string): boolean {
   try {
     if (fs.existsSync(p)) {
       const existing=fs.readFileSync(p,"utf8");
-      const additions=["usage-report.json", "updates/","handoff/","activity/","usage/","archive/","session-memory/","ledger-pending/","ledger-sessions/","bug-pending/","*.pending/"].filter(line=>!existing.split(/\r?\n/).includes(line));
+      const additions=["daemon.log.1","usage-report.json", "updates/","handoff/","activity/","usage/","archive/","session-memory/","ledger-pending/","ledger-sessions/","bug-pending/","*.pending/"].filter(line=>!existing.split(/\r?\n/).includes(line));
       if (!additions.length) return false;
       // Prepend so explicit user negations later in the file still win.
       writeText(p,"# OpenWolf recovery and usage artifacts\n"+additions.join("\n")+"\n"+existing);
