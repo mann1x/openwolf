@@ -89,6 +89,9 @@ export function syncCerebrumToClaudeMemory(
   wolfDir: string,
   home: string = os.homedir()
 ): MemorySyncResult {
+  if (!memoryBridgeEnabled(wolfDir)) {
+    return { synced: [], skippedReason: "memory bridge off (openwolf.memory_bridge)" };
+  }
   const memDir = claudeMemoryDir(projectRoot, home);
   if (!fs.existsSync(memDir)) {
     return { synced: [], skippedReason: "Claude auto-memory directory not found (feature off or project unused)" };
@@ -171,6 +174,41 @@ const CEREBRUM_BRIDGE_BEGIN = "<!-- openwolf:native-memory-index:begin -->";
 const CEREBRUM_BRIDGE_END = "<!-- openwolf:native-memory-index:end -->";
 
 /**
+ * Both bridges between cerebrum.md and Claude Code's auto-memory are opt-in
+ * (`"openwolf": { "memory_bridge": true }` in .wolf/config.json). The native
+ * auto-memory index is machine-local and often private (host names, LAN
+ * addresses, paths, personal notes); cerebrum.md is committed in many repos,
+ * so mirroring the index into it by default publishes it on the next commit.
+ * The forward direction writes into a MEMORY.md Claude Code caps by size.
+ */
+export function memoryBridgeEnabled(wolfDir: string): boolean {
+  try {
+    const cfg = JSON.parse(fs.readFileSync(path.join(wolfDir, "config.json"), "utf-8"));
+    return cfg?.openwolf?.memory_bridge === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Remove a reverse-bridge block left by an earlier run. True when it changed the file. */
+export function stripClaudeMemoryIndexFromCerebrum(wolfDir: string): boolean {
+  const cerebrumPath = path.join(wolfDir, "cerebrum.md");
+  let cerebrum: string;
+  try {
+    cerebrum = fs.readFileSync(cerebrumPath, "utf-8");
+  } catch {
+    return false;
+  }
+  if (!cerebrum.includes(CEREBRUM_BRIDGE_BEGIN)) return false;
+  const next = cerebrum
+    .replace(new RegExp(`\\n*${CEREBRUM_BRIDGE_BEGIN}[\\s\\S]*?${CEREBRUM_BRIDGE_END}\\n?`), "\n")
+    .replace(/\n+$/, "\n");
+  if (next === cerebrum) return false;
+  fs.writeFileSync(cerebrumPath, next, "utf-8");
+  return true;
+}
+
+/**
  * Reverse bridge (2.5): mirror the NATIVE auto-memory index (the MEMORY.md
  * lines outside OpenWolf's own marker block — i.e. what Claude Code learned
  * and recorded natively, machine-locally, Claude-only) into a marker-fenced
@@ -184,6 +222,10 @@ export function syncClaudeMemoryIndexToCerebrum(
   wolfDir: string,
   home: string = os.homedir()
 ): boolean {
+  if (!memoryBridgeEnabled(wolfDir)) {
+    stripClaudeMemoryIndexFromCerebrum(wolfDir);
+    return false;
+  }
   let index: string;
   try {
     index = fs.readFileSync(path.join(claudeMemoryDir(projectRoot, home), "MEMORY.md"), "utf-8");
