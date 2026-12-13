@@ -1,6 +1,5 @@
 ---
 description: OpenWolf protocol enforcement, active on all files
-globs: **/*
 ---
 
 - Use direct search or `openwolf find` as appropriate. Anatomy is optional; do not read the whole index or force a scan before ordinary work.
