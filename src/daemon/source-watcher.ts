@@ -36,9 +36,30 @@ export function startSourceWatcher(root: string, wolfDir: string, logger: Logger
     finally {running=false;if (dirty && !closed) schedule();}
   };
   const schedule = () => {dirty=true;clearTimeout(timer);timer=setTimeout(()=>void drain(),750);};
-  const source=dependencies.watch(root,{ignoreInitial:true,followSymlinks:false,ignored:sourceIgnored(root,wolfDir),awaitWriteFinish:{stabilityThreshold:300,pollInterval:100}});
-  source.on('all',schedule);
-  source.on('error',error=>logger.warn(`Source watcher error (continuing): ${error}`));
+  // `"openwolf": {"source_watch": false}` turns the tree watch off; the cron
+  // anatomy rescan still runs. A watch costs one inotify watch per directory
+  // and file: on a 285k-directory data tree it took ~1M, the whole per-user
+  // limit, and starved every other process of file watching.
+  const enabled = readJSON<any>(path.join(wolfDir, 'config.json'), {})?.openwolf?.source_watch !== false;
+  let source: ReturnType<typeof watch> | undefined;
+  if (enabled) {
+    source=dependencies.watch(root,{ignoreInitial:true,followSymlinks:false,ignored:sourceIgnored(root,wolfDir),awaitWriteFinish:{stabilityThreshold:300,pollInterval:100}});
+    source.on('all',schedule);
+    // One line per error kind, never one per path: an exhausted watch limit
+    // raised an error for every remaining directory (~2 MB of log a second).
+    const seen=new Set<string>();
+    source.on('error',(error:any)=>{
+      const code=String(error?.code ?? error?.message ?? error);
+      if (code==='ENOSPC' || code==='EMFILE') {
+        if (seen.has(code)) return; seen.add(code);
+        logger.warn(`Source watcher stopped: the system file-watch limit is exhausted (${code}). Anatomy refreshes on the cron rescan; set "openwolf.source_watch": false for this project to skip the watch.`);
+        const s=source; source=undefined; void s?.close();
+        return;
+      }
+      if (seen.has(code)) return; seen.add(code);
+      logger.warn(`Source watcher error (continuing): ${error}`);
+    });
+  }
   let git: ReturnType<typeof watch> | undefined;
   try {
     const gitDir=execFileSync('git',['rev-parse','--absolute-git-dir'],{windowsHide:true,cwd:root,encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:3000}).trim();
@@ -47,5 +68,5 @@ export function startSourceWatcher(root: string, wolfDir: string, logger: Logger
     git.on('error',error=>logger.warn(`Git watcher error (continuing): ${error}`));
   } catch {}
   schedule(); // startup catch-up after the daemon was offline
-  return {close:async()=>{closed=true;clearTimeout(timer);await source.close();await git?.close();}};
+  return {close:async()=>{closed=true;clearTimeout(timer);await source?.close();await git?.close();}};
 }

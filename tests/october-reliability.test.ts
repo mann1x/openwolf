@@ -154,3 +154,26 @@ test('Windows OpenCode V2 npm shim launches the scoped native binary directly',t
   fs.mkdirSync(path.dirname(binary),{recursive:true});fs.writeFileSync(binary,'fixture');
   assert.deepEqual(cliCommand('opencode','win32',{Path:root}),{file:binary,args:[]});
 });
+
+test('an exhausted watch limit stops the source watch with one line, not one per path',async t=>{
+  const root=fixture(t), events: any[]=[], messages: string[]=[];
+  let closed=0;
+  const fakeWatch=()=>{const e:any=new EventEmitter();e.close=async()=>{closed++;};events.push(e);return e;};
+  const watcher=startSourceWatcher(root,path.join(root,'.wolf'),{warn:(s:string)=>messages.push(s)} as any,{watch:fakeWatch as any,scanProject:async()=>{}} as any);
+  for(let i=0;i<500;i++)events[0].emit('error',Object.assign(new Error(`ENOSPC: watch '${i}'`),{code:'ENOSPC'}));
+  assert.equal(messages.length,1);
+  assert.match(messages[0],/source_watch/);
+  assert.equal(closed,1,'the source watcher is closed');
+  for(let i=0;i<5;i++)events[0].emit('error',Object.assign(new Error('EACCES x'),{code:'EACCES'}));
+  assert.equal(messages.length,2,'other errors are logged once per kind');
+  await watcher.close();
+});
+
+test('source_watch false starts no tree watch',async t=>{
+  const root=fixture(t), calls: any[]=[];
+  fs.writeFileSync(path.join(root,'.wolf','config.json'),JSON.stringify({openwolf:{source_watch:false}}));
+  const fakeWatch=(target:any)=>{calls.push(target);const e:any=new EventEmitter();e.close=async()=>{};return e;};
+  const watcher=startSourceWatcher(root,path.join(root,'.wolf'),{warn:()=>{}} as any,{watch:fakeWatch as any,scanProject:async()=>{}} as any);
+  assert.ok(!calls.includes(root),'the project root is not watched');
+  await watcher.close();
+});
