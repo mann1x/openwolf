@@ -6,7 +6,10 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { readBugLogFile } from "../dist/hooks/shared.js";
-import { buildHookSettings, HOOK_COUNT } from "../src/cli/hook-manifest.ts";
+// hook-manifest.ts imports ../utils/hook-command.js (the Windows hook launcher),
+// which type stripping cannot resolve to its .ts source, so it is loaded from
+// the build output like bug-tracker below.
+import { buildHookSettings, HOOK_COUNT } from "../dist/src/cli/hook-manifest.js";
 
 // bug-tracker.ts imports ../utils/fs-safe.js, and node's type stripping does
 // not map a .js specifier onto its .ts source, so the CLI side is exercised
