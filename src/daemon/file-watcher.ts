@@ -6,6 +6,34 @@ import type { Logger } from "../utils/logger.js";
 
 // Per-session watch exclusion: issue #91 and PR #110 by @davdittrich.
 
+// chokidar 4 dropped glob support: a string in `ignored` is matched as a
+// literal path, so the "**/daemon.log"-style list this replaced matched
+// nothing. The daemon then saw every write to its own daemon.log, logged a
+// "Skipping broadcast" warning into daemon.log, and fed itself (152 MB per
+// project on one host), and #91's per-session, lock and cache exclusions
+// never applied. Match on the path relative to .wolf/ instead.
+const IGNORED_WOLF_PATHS: RegExp[] = [
+  // Per-session hook state: written on every read, write, and Bash call,
+  // once per active session. The dashboard has no consumer for these paths.
+  /^hooks\/_session\.json$/,
+  /^hooks\/sessions(\/|$)/,
+  // Lock files: created and unlinked around every state mutation.
+  /\.lock$/,
+  // Bash output cache: single files up to the 50 MB cache cap, and the
+  // 1 MB broadcast guard rejects them only AFTER stat and read.
+  /(^|\/)(cache|activity|archive|usage)(\/|$)/,
+  /\.pending(\/|$)/,
+  /\.tmp$/,
+  /^daemon\.(log|pid)$/,
+];
+
+/** True for a path under .wolf/ the dashboard never consumes (#91). */
+export function isIgnoredWolfPath(wolfDir: string, p: string): boolean {
+  const rel = path.relative(wolfDir, p).split(path.sep).join("/");
+  if (!rel || rel.startsWith("..")) return false;
+  return IGNORED_WOLF_PATHS.some((rx) => rx.test(rel));
+}
+
 export function startFileWatcher(
   wolfDir: string,
   logger: Logger,
@@ -17,20 +45,7 @@ export function startFileWatcher(
     // hooks/_heartbeat.json. Watching anything else means a filesystem read, a
     // JSON message allocation, and a websocket broadcast to every client for an
     // event no consumer maps to state (#91).
-    ignored: [
-      "**/hooks/_session.json",
-      // Per-session hook state: written on every read, write, and Bash call,
-      // once per active session. The dashboard has no consumer for these paths.
-      "**/hooks/sessions/**",
-      // Lock files: created and unlinked around every state mutation.
-      "**/*.lock",
-      // Bash output cache: single files up to the 50 MB cache cap, and the
-      // 1 MB broadcast guard rejects them only AFTER stat and read.
-      "**/cache/**", "**/activity/**", "**/archive/**", "**/usage/**", "**/*.pending/**",
-      "**/*.tmp",
-      "**/daemon.log",
-      "**/daemon.pid",
-    ],
+    ignored: (p: string) => isIgnoredWolfPath(wolfDir, p),
     persistent: true,
     awaitWriteFinish: {
       stabilityThreshold: 500,

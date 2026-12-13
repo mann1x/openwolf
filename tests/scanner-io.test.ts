@@ -97,17 +97,22 @@ describe("#92 scan file I/O (compiled)", { skip: !haveDist ? "dist not built" : 
 });
 
 describe("#91 watcher ignore list", () => {
-  test("per-session hook files, locks and the bash cache are not watched", () => {
-    const src = fs.readFileSync(path.join(ROOT, "src", "daemon", "file-watcher.ts"), "utf-8");
-    const ignored = src.slice(src.indexOf("ignored: ["), src.indexOf("persistent: true"));
-    for (const glob of ["**/hooks/sessions/**", "**/*.lock", "**/cache/**", "**/hooks/_session.json"]) {
-      assert.ok(ignored.includes(glob), `${glob} must be in the watcher ignore list`);
+  // Behavioural, not a search of the source: chokidar 4 matches string
+  // entries in `ignored` as literal paths, so a glob list that was present in
+  // the source matched nothing at runtime and this test still passed.
+  // tests/file-watcher-ignore.test.ts runs the predicate under chokidar.
+  const DIST_WATCHER = path.join(ROOT, "dist", "src", "daemon", "file-watcher.js");
+  const wolf = path.join(os.tmpdir(), "ow-91", ".wolf");
+  const ignoredP = async (rel: string) =>
+    (await import(pathToFileURL(DIST_WATCHER).href)).isIgnoredWolfPath(wolf, path.join(wolf, ...rel.split("/")));
+
+  test("per-session hook files, locks and the bash cache are not watched", async () => {
+    for (const rel of ["hooks/sessions/abc.json", "anatomy.md.lock", "cache/bash/1.txt", "hooks/_session.json", "daemon.log"]) {
+      assert.ok(await ignoredP(rel), `${rel} must be ignored by the watcher`);
     }
   });
 
-  test("everything the dashboard consumes is still watched", () => {
-    const src = fs.readFileSync(path.join(ROOT, "src", "daemon", "file-watcher.ts"), "utf-8");
-    const ignored = src.slice(src.indexOf("ignored: ["), src.indexOf("persistent: true"));
+  test("everything the dashboard consumes is still watched", async () => {
     // Extracted from useWolfData.ts: every path it maps to application state.
     const consumed = [
       "anatomy-index.json", "anatomy.md", "buglog.json", "cerebrum.md", "config.json",
@@ -115,9 +120,7 @@ describe("#91 watcher ignore list", () => {
       "memory.md", "STATUS.md", "token-ledger.json", "_scan-state.json",
     ];
     for (const file of consumed) {
-      assert.ok(!ignored.includes(file), `${file} is consumed by the dashboard and must stay watched`);
+      assert.ok(!(await ignoredP(file)), `${file} is consumed by the dashboard and must stay watched`);
     }
-    // The heartbeat lives under hooks/ but must survive the sessions/ glob.
-    assert.ok(!ignored.includes("**/hooks/**"), "an over-broad hooks glob would kill the heartbeat feed");
   });
 });
