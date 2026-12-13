@@ -118,14 +118,24 @@ export function createIgnoreMatcher(root: string): (relative: string, directory:
     return cache.get(dir)!;
   };
   return (relative, directory) => {
-    const parts = relative.replace(/\\/g, "/").split("/");
+    // A backslash is a separator only on Windows. On POSIX it is an ordinary
+    // file-name character: converting it turned a socket named
+    // `\\.\pipe\test-pipe` into "//./pipe/test-pipe", which `ignore` rejects
+    // with a RangeError, and that one name failed every anatomy refresh.
+    const parts = (path.sep === "\\" ? relative.replace(/\\/g, "/") : relative).split("/");
     let excluded = false;
-    for (let depth = 0; depth < parts.length; depth++) {
-      const base = parts.slice(0, depth).join("/");
-      const target = parts.slice(depth).join("/") + (directory ? "/" : "");
-      const result = rules(base).test(target);
-      if (result.ignored) excluded = true;
-      else if (result.unignored) excluded = false;
+    try {
+      for (let depth = 0; depth < parts.length; depth++) {
+        const base = parts.slice(0, depth).join("/");
+        const target = parts.slice(depth).join("/") + (directory ? "/" : "");
+        const result = rules(base).test(target);
+        if (result.ignored) excluded = true;
+        else if (result.unignored) excluded = false;
+      }
+    } catch {
+      // A name gitignore rules cannot express is left out of the index,
+      // never allowed to abort the scan.
+      return true;
     }
     return excluded;
   };
