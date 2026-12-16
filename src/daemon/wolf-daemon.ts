@@ -4,6 +4,7 @@ import { Worker } from "node:worker_threads";
 import { sharedWolfDir } from "../hooks/knowledge-root.js";
 import { projectIdentity } from "../utils/project-identity.js";
 import { startSourceWatcher } from "./source-watcher.js";
+import { startStallWatchdog } from "./stall-watchdog.js";
 import { archiveMemory, restoreMemory } from "../hooks/memory-archive.js";
 import { reconcileUsage } from "../tracker/usage-report.js";
 import * as fs from "node:fs";
@@ -35,7 +36,7 @@ const wolfDir = path.join(projectRoot, ".wolf");
 interface WolfConfig {
   openwolf: {
     enabled?: boolean;
-    daemon: { port: number; log_level: string };
+    daemon: { port: number; log_level: string; stall_restart_seconds?: number };
     dashboard: { enabled: boolean; port: number; host?: string };
     cron: { enabled: boolean; heartbeat_interval_minutes: number };
   };
@@ -453,6 +454,14 @@ mutateJSON<Record<string, unknown>>(cronStatePath, {}, 2000, (cronState) => {
   cronState.last_heartbeat = new Date().toISOString();
 });
 
+// Restart a daemon whose main thread stops making progress (a synchronous
+// spin never fires a timer or writes a log line). 0 turns it off.
+const stallSeconds = Number(config.openwolf.daemon.stall_restart_seconds ?? 600);
+const stallWatchdog = startStallWatchdog({
+  stallMs: stallSeconds * 1000,
+  logFile: path.join(wolfDir, "daemon.log"),
+});
+
 logger.info("OpenWolf daemon started");
 
 // Graceful shutdown
@@ -462,6 +471,7 @@ function shutdown(): void {
   broadcast({ type: "daemon_stopping", timestamp: new Date().toISOString() });
 
   clearInterval(heartbeatTimer);
+  stallWatchdog?.stop();
   void sourceWatcher.close();
   if (cronEngine) cronEngine.stop();
 

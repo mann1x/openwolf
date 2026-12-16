@@ -105,6 +105,13 @@ let initFailed = false;
 let ParserCtor: any = null;
 let LanguageCtor: any = null;
 const languageCache = new Map<string, any>();
+// One parser per language, reused. A web-tree-sitter Parser and every Tree it
+// returns live in the WASM heap and are freed only by .delete(): a new Parser
+// per file with no delete leaked ~118 KB per parse, a long-lived daemon on a
+// large repo filled the WASM heap and then spun in the parser for days.
+const parserCache = new Map<string, any>();
+/** A parse that runs longer than this returns null instead of spinning. */
+const PARSE_TIMEOUT_MICROS = 5_000_000;
 let wasmDir: string | null = null;
 
 async function ensureInit(): Promise<boolean> {
@@ -190,14 +197,40 @@ export async function analyzeFileTS(content: string, ext: string): Promise<FileA
   if (!language) return null;
 
   let tree: any;
+  let parser: any;
   try {
-    const parser = new ParserCtor();
-    parser.setLanguage(language);
+    parser = parserCache.get(langName);
+    if (!parser) {
+      parser = new ParserCtor();
+      parser.setLanguage(language);
+      parser.setTimeoutMicros?.(PARSE_TIMEOUT_MICROS);
+      parserCache.set(langName, parser);
+    }
     tree = parser.parse(content);
   } catch {
+    dropParser(langName);
     return null;
   }
-  if (!tree?.rootNode) return null;
+  if (!tree?.rootNode) {
+    // A timed-out parse leaves the parser mid-parse; reset before reuse.
+    try { parser.reset?.(); } catch { dropParser(langName); }
+    tree?.delete?.();
+    return null;
+  }
+  try {
+    return walkTree(tree, langName, content);
+  } finally {
+    tree.delete?.();
+  }
+}
+
+function dropParser(langName: string): void {
+  const parser = parserCache.get(langName);
+  parserCache.delete(langName);
+  try { parser?.delete?.(); } catch { /* already gone */ }
+}
+
+function walkTree(tree: any, langName: string, content: string): FileAnalysis {
 
   const spec = LANG_SPECS[langName];
   const symbols: SymbolEntry[] = [];

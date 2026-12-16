@@ -141,3 +141,23 @@ describe("computeImportance", () => {
     assert.deepStrictEqual(computeImportance({}), {});
   });
 });
+
+describe("analyzeFileTS frees what it parses", () => {
+  // Every Parser and Tree lives in the WASM heap until .delete(). A new Parser
+  // per file with nothing deleted leaked ~118 KB per parse; a daemon on a
+  // ~3,700-file repo filled the heap over a few rescans and then spun inside
+  // ts_parser_parse_wasm for three days (opencoti, 2026-12-16).
+  test("thousands of parses keep memory flat and answers identical", async () => {
+    const src = Array.from({ length: 40 }, (_, i) =>
+      `export function f${i}(a: number): number {\n  return a + ${i};\n}\n`).join("\n");
+    const first = await analyzed(src, ".ts");
+    if (!first) return; // runtime unavailable: production falls back to regex
+    for (let i = 0; i < 300; i++) await analyzeFileTS(src, ".ts"); // warm up
+    const before = process.memoryUsage().rss;
+    for (let i = 0; i < 3000; i++) await analyzeFileTS(src, ".ts");
+    const grownMb = (process.memoryUsage().rss - before) / 1048576;
+    // Leaking, 3000 parses of this source grew RSS by several hundred MB.
+    assert.ok(grownMb < 64, `rss grew ${grownMb.toFixed(0)} MB over 3000 parses`);
+    assert.deepStrictEqual(await analyzeFileTS(src, ".ts"), first);
+  });
+});
